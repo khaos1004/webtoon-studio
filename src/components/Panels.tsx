@@ -82,6 +82,10 @@ export interface EffectPanelProps {
   onPaste: () => void;
   /** 복사한 효과를 다른 모든 컷에 붙여넣기 */
   onPasteAll: () => void;
+  /** 선택한 효과의 영역을 고치는 중인지, 켜기/끄기, 같은 영역으로 효과 하나 더 */
+  regionEditing: boolean;
+  onRegionEdit: () => void;
+  onReuseRegion: () => void;
   cutCount: number;
   /** 최근에 쓴 효과·프리셋 ('e:타입' / 'p:프리셋id') */
   recent: string[];
@@ -181,10 +185,14 @@ export function EffectPanel(p: EffectPanelProps) {
                 컷 전체
               </button>
             </div>
-            <p className={`hint ${opCount ? 'ok' : ''}`}>
-              {opCount
-                ? `✓ ${p.maskTarget === 'effect' ? '선택한 효과의 영역' : '고른 영역'} · 조각 ${opCount}개 — 아래에서 효과를 고르세요`
-                : '영역을 안 고르면 효과가 컷 전체에 들어가요. 나중에 영역을 고르면 그 부분으로 바뀌어요.'}
+            <p className={`hint ${opCount ? 'ok' : ''}`} data-testid="region-hint">
+              {p.maskTarget === 'effect'
+                ? p.regionEditing
+                  ? `✎ 선택한 효과의 영역을 고치는 중 · 조각 ${opCount}개 — 마술봉·올가미로 더하고 Alt 로 빼세요`
+                  : '선택한 효과의 영역이 보이는 중이에요. 마술봉·올가미로 새로 고르면 다음에 넣을 효과의 영역이 돼요 (이 효과 영역은 그대로)'
+                : opCount
+                  ? `✓ 새로 고른 영역 · 조각 ${opCount}개 — 아래에서 효과를 고르면 이 부분에만 들어가요`
+                  : '부위를 마술봉·올가미로 고른 뒤 효과를 고르세요. 효과마다 영역이 따로예요. 안 고르면 컷 전체에 들어가고, 바로 다음에 고른 영역으로 바뀌어요.'}
             </p>
             {opCount > 0 && (
               <details className="note">
@@ -338,6 +346,14 @@ export function EffectPanel(p: EffectPanelProps) {
               )}
             </p>
           )}
+          <div className="grid2" data-testid="region-tools">
+            <button className={`btn ${p.regionEditing ? 'primary' : ''}`} onClick={p.onRegionEdit} title="마술봉·올가미로 이 효과의 영역에 더하거나 빼기">
+              {p.regionEditing ? '✓ 영역 고치기 끝' : '✎ 이 효과 영역 고치기'}
+            </button>
+            <button className="btn" onClick={p.onReuseRegion} disabled={!sel.mask.ops.length} title="이 효과와 같은 부위에 다른 효과를 하나 더 넣을 때">
+              같은 영역에 효과 하나 더
+            </button>
+          </div>
           <label className="field">
             <span className="fieldLabel">레이어 이름</span>
             <input className="text" value={sel.name} onChange={(e) => p.onRename(sel.id, e.target.value)} />

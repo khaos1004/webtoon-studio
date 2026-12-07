@@ -168,6 +168,16 @@ export default function Editor() {
   pendingRef.current = pending;
   const selEffectRef = useRef(selEffectId);
   selEffectRef.current = selEffectId;
+  /**
+   * 영역을 고치는 중인 효과 레이어. 이 효과가 선택돼 있을 때만 마술봉·올가미가 그 효과의 영역을 바꾼다.
+   * 그 밖에는 새로 고른 영역이 '다음에 넣을 효과'의 영역이 된다(효과마다 영역이 따로).
+   */
+  const [regionEditId, setRegionEditId] = useState<string | null>(null);
+  const regionEditRef = useRef(regionEditId);
+  regionEditRef.current = regionEditId;
+  useEffect(() => {
+    if (regionEditId && regionEditId !== selEffectId) setRegionEditId(null);
+  }, [selEffectId, regionEditId]);
 
   const undo = useCallback(() => {
     const pd = pendingRef.current;
@@ -268,12 +278,11 @@ export default function Editor() {
   };
 
   /* ---------- 효과 / 영역 ---------- */
-    /** 지금 효과를 적용할 영역: 임시 선택 → 선택한 효과 레이어의 영역 순서 */
+  /** 지금 효과를 적용할 영역: 새로 고른 임시 선택(없으면 컷 전체로 넣고, 나중에 고른 영역으로 바뀐다) */
   const takeSelection = (cut: Cut): MaskDef | null => {
+    // 새로 고른 영역만 쓴다. 선택해 둔 효과의 영역을 그대로 가져다 쓰지 않는다(효과마다 영역이 따로)
     const pd = pendingRef.current;
     if (pd && pd.cutId === cut.id && pd.mask.ops.length) return pd.mask;
-    const se = cut.effects.find((e) => e.id === selEffectRef.current);
-    if (se && se.mask.ops.length) return { ...se.mask };
     return null;
   };
 
@@ -318,21 +327,48 @@ export default function Editor() {
   const onMaskOp = (cutId: string, op: MaskOp) => {
     const cut = projectRef.current.cuts.find((c) => c.id === cutId);
     if (!cut) return;
-    const se = cut.effects.find((e) => e.id === selEffectRef.current);
+    const sel = cut.effects.find((e) => e.id === selEffectRef.current);
+    // 선택한 효과의 영역을 고치는 경우: '영역 고치기'를 켰거나, 영역 없이 컷 전체로 넣은 직후(처음 고른 영역으로 바뀜)
+    const se = sel && (regionEditRef.current === sel.id || autoFull.current.has(sel.id)) ? sel : null;
     if (se) {
       const replace = autoFull.current.has(se.id) && op.mode === 'add';
       const ids = new Set(cut.effects.filter((e) => e.id === se.id || (se.group && e.group === se.group)).map((e) => e.id));
       for (const id of ids) autoFull.current.delete(id);
+      if (replace) setRegionEditId(se.id); // 이어서 고르는 조각(다른 볼 등)도 이 효과에 더해진다
       updateCut(cutId, (c) => ({
         ...c,
         effects: c.effects.map((e) => (ids.has(e.id) ? { ...e, mask: { ...e.mask, ops: replace ? [op] : [...e.mask.ops, op] } } : e)),
       }));
     } else {
+      // 새 영역 = 다음에 넣을 효과용. 이미 넣은 효과의 영역은 건드리지 않는다
+      if (sel) setSelEffectId(null);
       setPending((pd) => {
         const base = pd && pd.cutId === cutId ? pd.mask : { ops: [], feather: 3 };
         return { cutId, mask: { ...base, ops: [...base.ops, op] } };
       });
     }
+  };
+
+  /** 선택한 효과의 영역 고치기 켜기/끄기 */
+  const toggleRegionEdit = () => {
+    const id = selEffectRef.current;
+    if (!id) return;
+    setRegionEditId((cur) => (cur === id ? null : id));
+    setPending(null);
+    if (regionEditRef.current !== id) {
+      if (tool === 'select') setTool('wand');
+      say('이 효과의 영역을 고쳐요 · 마술봉·올가미로 더하고 Alt 로 빼세요 (다 되면 “영역 고치기 끝”)');
+    }
+  };
+
+  /** 선택한 효과와 같은 영역으로 다음 효과를 넣을 준비(영역 복사) */
+  const reuseRegion = () => {
+    const cut = targetCut();
+    const se = cut?.effects.find((e) => e.id === selEffectRef.current);
+    if (!cut || !se || !se.mask.ops.length) return;
+    setPending({ cutId: cut.id, mask: { ops: [...se.mask.ops], feather: se.mask.feather, invert: se.mask.invert } });
+    setSelEffectId(null);
+    say('같은 영역을 골라 뒀어요 · 이제 넣을 효과를 고르세요');
   };
 
   /** 영역 편집(지우기·확대·전체 선택 등): 효과 레이어면 같은 묶음 전체, 아니면 임시 선택 */
@@ -845,6 +881,7 @@ export default function Editor() {
   const pendingMask = pending && tCut && pending.cutId === tCut.id ? pending.mask : null;
   const activeMask: MaskDef | null = tCut ? (tEffect ? tEffect.mask : pendingMask ?? EMPTY) : null;
   const maskTarget: 'effect' | 'pending' | 'none' = tEffect ? 'effect' : pendingMask && pendingMask.ops.length ? 'pending' : 'none';
+  const regionEditing = !!tEffect && regionEditId === tEffect.id;
 
   const deleteBubble = useCallback(
     (id: string) => {
@@ -1614,6 +1651,9 @@ export default function Editor() {
               onCopy={copyEffect}
               onPaste={() => pasteEffects()}
               onPasteAll={pasteEffectsAll}
+              regionEditing={regionEditing}
+              onRegionEdit={toggleRegionEdit}
+              onReuseRegion={reuseRegion}
               cutCount={project.cuts.length}
               recent={recentFx}
               onClearClip={() => setFxClip(null)}
