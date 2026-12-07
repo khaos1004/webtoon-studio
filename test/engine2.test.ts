@@ -101,7 +101,7 @@ async function main() {
   // 그룹 편집: 같은 그룹은 같은 ops 참조를 공유(편집 시 함께 바뀌도록 Editor 가 처리)
   const two = buildPreset(PRESETS.find((p) => p.id === 'shake-hold')!, lasso);
   check('프리셋 레이어는 같은 그룹', !!two[0].group && two[0].group === two[1].group);
-  check('모든 효과 타입에 메타가 있다', EFFECT_ORDER.length === 21, `${EFFECT_ORDER.length}`);
+  check('모든 효과 타입에 메타가 있다', EFFECT_ORDER.length === 31, `${EFFECT_ORDER.length}`);
 
   console.log(failures() === 0 ? '\n전부 통과' : `\n실패 ${failures()}건`);
   process.exit(failures() === 0 ? 0 : 1);

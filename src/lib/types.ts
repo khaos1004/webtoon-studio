@@ -41,6 +41,16 @@ export type EffectType =
   | 'poster'
   | 'sparkle'
   | 'swoosh'
+  | 'tremble'
+  | 'censor'
+  | 'blush'
+  | 'drops'
+  | 'steam'
+  | 'hearts'
+  | 'bokeh'
+  | 'vignette'
+  | 'gloss'
+  | 'softfocus'
   | 'material';
 
 export interface EffectParams {
@@ -113,6 +123,10 @@ export interface EffectParams {
   tone: 'dot' | 'line' | 'cross' | 'stipple';
   toneSource: 'image' | 'flat' | 'gradient';
   density: number;
+  /** 검열 방식: 모자이크 · 강한 흐림 · 검은 띠(단색) · 빛 처리 */
+  censor: 'mosaic' | 'blur' | 'bar' | 'light';
+  /** 물방울 모양: 만화 땀 기호 · 피부 위 물방울 · 눈물 줄기 */
+  dropStyle: 'symbol' | 'wet' | 'tear';
 }
 
 export interface Effect {

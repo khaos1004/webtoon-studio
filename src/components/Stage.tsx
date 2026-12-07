@@ -9,6 +9,7 @@ import { renderAsync } from '@/lib/renderClient';
 import { getMaterial, materialsSnapshot, subscribeMaterials } from '@/lib/materials';
 import { getMask } from '@/lib/mask';
 import { bubbleMarkup, sfxStyleOf } from '@/lib/bubble';
+import { fontStack } from '@/lib/fonts';
 import { EFFECT_META } from '@/lib/effectMeta';
 import { wandOp, type WandOptions } from '@/lib/select';
 import { drawPageLayer, hitLayer, layerBounds, onLayerImageLoaded, preloadLayerImages } from '@/lib/pagelayers';
@@ -417,6 +418,40 @@ const CSS_BLEND: Record<PageLayer['blend'], string> = {
   add: 'plus-lighter',
 };
 
+/** 화면에서 바로 글자 고치기. Enter = 끝, Shift+Enter = 줄바꿈, Esc = 끝 */
+function InlineEditor({ bubble: b, onChange, onDone }: { bubble: Bubble; onChange: (t: string) => void; onDone: () => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, [b.id]);
+  const sfx = b.kind === 'sfx';
+  const fs = sfx ? Math.max(22, Math.min(72, b.h * 0.5)) : Math.max(14, b.fontSize);
+  const w = Math.max(sfx ? 160 : 120, b.w);
+  const h = Math.max(fs * 2.2, sfx ? fs * 1.8 : b.h);
+  return (
+    <textarea
+      ref={ref}
+      className="inlineEdit"
+      value={b.text}
+      style={{ left: b.x + b.w / 2 - w / 2, top: b.y + b.h / 2 - h / 2, width: w, height: h, fontSize: fs, fontFamily: fontStack(b.font), fontWeight: sfx || b.bold ? 800 : 500 }}
+      onChange={(e) => onChange(e.target.value)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onBlur={onDone}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) {
+          e.preventDefault();
+          onDone();
+        }
+      }}
+    />
+  );
+}
+
 function LayerCanvas({ layer, total }: { layer: PageLayer; total: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [tick, bump] = useState(0);
@@ -485,7 +520,19 @@ export interface StageProps {
   onParams: (effectId: string, patch: Partial<EffectParams>, key: string) => void;
   onBubbleChange: (id: string, patch: Partial<Bubble>, coalesce?: boolean) => void;
   onLayerChange: (id: string, patch: Partial<PageLayer>, coalesce?: boolean) => void;
+  /** 화면에서 바로 글자를 고치는 중인 말풍선·의성어 */
+  editingBubbleId: string | null;
+  onEditEnd: () => void;
+  /** 선택한 것 위에 뜨는 빠른 도구막대 */
+  onQuick: (action: QuickAction) => void;
+  /** 화면을 굴려서 보고 있는 컷이 바뀌면 알려 준다(자동 선택) */
+  onViewCut?: (id: string) => void;
 }
+
+export type QuickAction = 'edit' | 'dup' | 'front' | 'back' | 'delete' | 'flip' | 'zflip' | 'panel';
+
+/** 가운데 맞춤(스냅) 거리(화면 px) */
+const SNAP_PX = 8;
 
 export default function Stage(props: StageProps) {
   const { project, zoom, tool, selBubbleId, selLayerId } = props;
@@ -494,9 +541,85 @@ export default function Stage(props: StageProps) {
   const selBubble = project.bubbles.find((b) => b.id === selBubbleId) ?? null;
   const selLayer = project.layers.find((l) => l.id === selLayerId) ?? null;
 
+  /* ---------- 보고 있는 컷 자동 선택 ---------- */
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef({ items, zoom, onViewCut: props.onViewCut, selCutId: props.selCutId });
+  viewRef.current = { items, zoom, onViewCut: props.onViewCut, selCutId: props.selCutId };
+  const viewRaf = useRef(0);
+  const pressing = useRef(false);
+  useEffect(() => {
+    const down = () => (pressing.current = true);
+    const up = () => (pressing.current = false);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      cancelAnimationFrame(viewRaf.current);
+    };
+  }, []);
+  const onStageScroll = () => {
+    cancelAnimationFrame(viewRaf.current);
+    viewRaf.current = requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      const { items: list, zoom: z, onViewCut } = viewRef.current;
+      // 영역을 그리거나 무언가를 끄는 중에는 바꾸지 않는다
+      if (!el || !onViewCut || !list.length || pressing.current) return;
+      // 지금 선택한 컷이 아직 화면에 충분히 보이면 그대로 둔다(짧은 컷이 깜빡이며 바뀌지 않게)
+      const cur = list.find((it) => it.cut.id === viewRef.current.selCutId);
+      if (cur) {
+        const top = 28 + cur.top * z - el.scrollTop;
+        const bot = top + cur.cut.height * z;
+        const vis = Math.max(0, Math.min(bot, el.clientHeight) - Math.max(top, 0));
+        if (vis >= Math.min(cur.cut.height * z * 0.6, el.clientHeight * 0.45)) return;
+      }
+      let pick = list[0];
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) pick = list[list.length - 1];
+      else if (el.scrollTop > 2) {
+        // 화면 위에서 40% 지점에 걸친 컷 = 지금 보고 있는 컷
+        const probe = (el.scrollTop + el.clientHeight * 0.4 - 28) / z;
+        for (const it of list) {
+          if (it.top <= probe) pick = it;
+          else break;
+        }
+      }
+      onViewCut(pick.cut.id);
+    });
+  };
+
   const toPage = (clientX: number, clientY: number) => {
     const r = stripRef.current!.getBoundingClientRect();
     return { x: ((clientX - r.left) / r.width) * PAGE_WIDTH, y: ((clientY - r.top) / r.height) * total };
+  };
+
+  /** 끄는 동안 보이는 맞춤선(페이지 가운데 / 컷 가운데) */
+  const [guides, setGuides] = useState<{ x?: number; y?: number } | null>(null);
+  /** 가운데(cx, cy)가 페이지 가운데·컷 가운데에 가까우면 붙인다. Alt 를 누르면 붙지 않는다 */
+  const snapCenter = (cx: number, cy: number, alt: boolean) => {
+    if (alt) {
+      setGuides(null);
+      return { dx: 0, dy: 0 };
+    }
+    const th = SNAP_PX / zoom;
+    let dx = 0;
+    let dy = 0;
+    const g: { x?: number; y?: number } = {};
+    if (Math.abs(cx - PAGE_WIDTH / 2) < th) {
+      dx = PAGE_WIDTH / 2 - cx;
+      g.x = PAGE_WIDTH / 2;
+    }
+    for (const it of items) {
+      const mid = it.top + it.cut.height / 2;
+      if (Math.abs(cy - mid) < th) {
+        dy = mid - cy;
+        g.y = mid;
+        break;
+      }
+    }
+    setGuides(g.x !== undefined || g.y !== undefined ? g : null);
+    return { dx, dy };
   };
 
   /** 컷 순서 바꾸기: 컷 왼쪽 위 손잡이를 끌어 놓을 자리를 고른다 */
@@ -546,7 +669,10 @@ export default function Stage(props: StageProps) {
       const dx = p.x - start.x;
       const dy = p.y - start.y;
       if (kind === 'move') {
-        props.onBubbleChange(b.id, { x: orig.x + dx, y: orig.y + dy, tailX: orig.tailX + dx, tailY: orig.tailY + dy, ...(orig.tail2 ? { tail2: { x: orig.tail2.x + dx, y: orig.tail2.y + dy } } : {}) }, true);
+        const sn = snapCenter(orig.x + orig.w / 2 + dx, orig.y + orig.h / 2 + dy, ev.altKey);
+        const mx = dx + sn.dx;
+        const my = dy + sn.dy;
+        props.onBubbleChange(b.id, { x: orig.x + mx, y: orig.y + my, tailX: orig.tailX + mx, tailY: orig.tailY + my, ...(orig.tail2 ? { tail2: { x: orig.tail2.x + mx, y: orig.tail2.y + my } } : {}) }, true);
       } else if (kind === 'tail') {
         props.onBubbleChange(b.id, { tailX: orig.tailX + dx, tailY: orig.tailY + dy }, true);
       } else if (kind === 'tail2' && orig.tail2) {
@@ -571,10 +697,19 @@ export default function Stage(props: StageProps) {
           y = Math.min(orig.y + dy, orig.y + orig.h - 50);
           h = orig.h - (y - orig.y);
         } else h = Math.max(50, orig.h + dy);
+        if (orig.kind === 'sfx' && !ev.shiftKey) {
+          // 의성어는 글자가 찌그러지지 않게 비율을 지킨다(Shift 를 누르면 자유롭게)
+          const k = Math.max(w / orig.w, h / orig.h);
+          w = orig.w * k;
+          h = orig.h * k;
+          x = corner === 0 || corner === 2 ? orig.x + orig.w - w : orig.x;
+          y = corner === 0 || corner === 1 ? orig.y + orig.h - h : orig.y;
+        }
         props.onBubbleChange(b.id, { x, y, w, h }, true);
       }
     };
     const onUp = () => {
+      setGuides(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
@@ -600,7 +735,8 @@ export default function Stage(props: StageProps) {
       const dx = p.x - start.x;
       const dy = p.y - start.y;
       if (kind === 'move') {
-        props.onLayerChange(l.id, { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }, true);
+        const sn = snapCenter(cx0 + dx, cy0 + dy, ev.altKey);
+        props.onLayerChange(l.id, { x: Math.round(o.x + dx + sn.dx), y: Math.round(o.y + dy + sn.dy) }, true);
       } else if (kind === 'rotate') {
         let a = (Math.atan2(p.y - cy0, p.x - cx0) * 180) / Math.PI + 90;
         if (ev.shiftKey) a = Math.round(a / 15) * 15;
@@ -612,8 +748,14 @@ export default function Stage(props: StageProps) {
         const sy = corner === 0 || corner === 1 ? -1 : 1;
         const ldx = dx * cos + dy * sin;
         const ldy = -dx * sin + dy * cos;
-        const w = Math.max(20, o.w + sx * ldx);
-        const h = Math.max(20, o.h + sy * ldy);
+        let w = Math.max(20, o.w + sx * ldx);
+        let h = Math.max(20, o.h + sy * ldy);
+        if (o.kind === 'image' && !ev.shiftKey) {
+          // 그림·소재는 비율을 지킨다(Shift 를 누르면 자유롭게)
+          const k = Math.max(w / o.w, h / o.h);
+          w = o.w * k;
+          h = o.h * k;
+        }
         const lcx = (sx * (w - o.w)) / 2;
         const lcy = (sy * (h - o.h)) / 2;
         const ncx = cx0 + lcx * cos - lcy * sin;
@@ -622,6 +764,7 @@ export default function Stage(props: StageProps) {
       }
     };
     const onUp = () => {
+      setGuides(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
@@ -649,6 +792,44 @@ export default function Stage(props: StageProps) {
     if (back) return startLayerDrag(e, 'move', back);
     props.onSelectBubble(null);
     props.onSelectLayer(null);
+  };
+
+  const editing = project.bubbles.find((b) => b.id === props.editingBubbleId) ?? null;
+
+  /** 선택한 말풍선·의성어·소재 위에 뜨는 빠른 도구막대 */
+  const quickBar = () => {
+    let anchor: { x: number; top: number; bottom: number } | null = null;
+    let kind: 'bubble' | 'sfx' | 'layer' | null = null;
+    if (selBubble) {
+      kind = selBubble.kind === 'sfx' ? 'sfx' : 'bubble';
+      const extra = kind === 'sfx' ? 34 / zoom : 0;
+      anchor = { x: selBubble.x + selBubble.w / 2, top: selBubble.y - extra, bottom: selBubble.y + selBubble.h };
+    } else if (selLayer && !selLayer.full) {
+      kind = 'layer';
+      const bb = layerBounds(selLayer, PAGE_WIDTH, total);
+      anchor = { x: bb.x + bb.w / 2, top: bb.y - 34 / zoom, bottom: bb.y + bb.h };
+    }
+    if (!anchor || !kind) return null;
+    const below = anchor.top < 60 / zoom;
+    const btn = (a: QuickAction, icon: string, tip: string, danger = false) => (
+      <button key={a} className={`qbBtn${danger ? ' danger' : ''}`} title={tip} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); props.onQuick(a); }}>
+        {icon}
+      </button>
+    );
+    return (
+      <div className="qbAnchor" style={{ left: anchor.x, top: below ? anchor.bottom : anchor.top, transform: `scale(${1 / zoom})` }}>
+        <div className={`quickBar${below ? ' below' : ''}`} onPointerDown={(e) => e.stopPropagation()}>
+          {kind !== 'layer' && btn('edit', '✎', '글자 고치기 (두 번 클릭 · Enter)')}
+          {kind === 'layer' && btn('flip', '⇋', '좌우 뒤집기')}
+          {btn('dup', '⧉', '복제 (Ctrl+D)')}
+          {btn('front', '⬆', '앞으로 (Ctrl+])')}
+          {btn('back', '⬇', '뒤로 (Ctrl+[)')}
+          {kind === 'layer' && btn('zflip', selLayer?.z === 'front' ? '컷 뒤로' : '컷 앞으로', selLayer?.z === 'front' ? '컷 뒤 배경으로 보내기' : '컷 위로 올리기')}
+          {btn('panel', '⚙', '세부 설정')}
+          {btn('delete', '🗑', '지우기 (Delete)', true)}
+        </div>
+      </div>
+    );
   };
 
   const hs = 8 / zoom;
@@ -685,7 +866,7 @@ export default function Stage(props: StageProps) {
   }
 
   return (
-    <div className="stageScroll" onPointerDown={(e) => { if (e.target === e.currentTarget) { props.onSelectBubble(null); props.onSelectLayer(null); } }}>
+    <div ref={scrollRef} onScroll={onStageScroll} className="stageScroll" onPointerDown={(e) => { if (e.target === e.currentTarget) { props.onSelectBubble(null); props.onSelectLayer(null); } }}>
       <div style={{ width: PAGE_WIDTH * zoom, height: total * zoom, margin: '28px auto 120px', position: 'relative' }}>
         <div ref={stripRef} className="strip" style={{ width: PAGE_WIDTH, height: total, transform: `scale(${zoom})`, transformOrigin: '0 0', background: project.bg || '#fff' }} onPointerDown={onStripDown}>
           {layerBack.map((l) => (
@@ -724,6 +905,7 @@ export default function Stage(props: StageProps) {
                 style={{ pointerEvents: tool === 'select' ? 'visiblePainted' : 'none', cursor: 'move' }}
                 onPointerDown={(e) => startDrag(e, 'move', b)}
                 onDoubleClick={() => props.onEditBubble(b.id)}
+                onContextMenu={(e) => { e.preventDefault(); props.onSelectBubble(b.id); }}
                 dangerouslySetInnerHTML={{ __html: bubbleMarkup(b) }}
               />
             ))}
@@ -755,7 +937,11 @@ export default function Stage(props: StageProps) {
               </g>
             )}
             {layerBox}
+            {guides?.x !== undefined && <line x1={guides.x} y1={0} x2={guides.x} y2={total} stroke="#ff2d95" strokeWidth={1.5 / zoom} strokeDasharray={`${6 / zoom} ${4 / zoom}`} pointerEvents="none" />}
+            {guides?.y !== undefined && <line x1={0} y1={guides.y} x2={PAGE_WIDTH} y2={guides.y} stroke="#ff2d95" strokeWidth={1.5 / zoom} strokeDasharray={`${6 / zoom} ${4 / zoom}`} pointerEvents="none" />}
           </svg>
+          {tool === 'select' && !guides && !props.editingBubbleId && quickBar()}
+          {editing && <InlineEditor bubble={editing} onChange={(text) => props.onBubbleChange(editing.id, { text }, true)} onDone={props.onEditEnd} />}
           {tool === 'select' && items.length > 1 && (
             <div className="gripLayer" style={{ width: PAGE_WIDTH, height: total }}>
               {items.map(({ cut, top }, i) => (
