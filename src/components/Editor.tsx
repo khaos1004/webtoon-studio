@@ -35,7 +35,8 @@ import { createSampleCut } from '@/lib/sample';
 import { cloneEffects, duplicateCut, duplicateEffect, splitCut } from '@/lib/cutops';
 import { canOverwrite, saveProjectFile, type FileHandleLike } from '@/lib/filesave';
 import { clearAutosave, loadAutosave, saveAutosave, type AutosaveRecord } from '@/lib/autosave';
-import Stage, { type Tool } from './Stage';
+import Stage, { type QuickAction, type Tool } from './Stage';
+import { getRecent, pushRecent } from '@/lib/recent';
 import { BgPanel, BubblePanel, CutPanel, EffectPanel, MaterialPanel } from './Panels';
 import { DRAG_BUBBLE, DRAG_MAT, DRAG_SFX, dragLabel, endPanelDrag, panelDragType } from '@/lib/dragkinds';
 import { ExportDialog, HelpDialog, MoreMenu, SheetDialog } from './Dialogs';
@@ -95,6 +96,8 @@ export default function Editor() {
   const [fxClip, setFxClip] = useState<Effect[] | null>(null);
   const fxClipRef = useRef<Effect[] | null>(null);
   fxClipRef.current = fxClip;
+  /** 효과를 복사해 온 컷(모든 컷에 붙여넣을 때 이 컷은 뺀다) */
+  const fxClipSrc = useRef<string | null>(null);
   const selCutRef = useRef<string | null>(null);
   selCutRef.current = selCutId;
   /** 마지막으로 저장한 파일(같은 파일에 덮어쓰기용)과 그때의 프로젝트 */
@@ -118,6 +121,16 @@ export default function Editor() {
   const [builtin, setBuiltin] = useState<Material[]>([]);
   const [selMatId, setSelMatId] = useState<string | null>(null);
   const [sfxStyle, setSfxStyle] = useState('impact');
+  /** 화면에서 바로 글자를 고치는 중인 말풍선·의성어 */
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [recentSfx, setRecentSfx] = useState<string[]>([]);
+  const [recentMat, setRecentMat] = useState<string[]>([]);
+  const [recentFx, setRecentFx] = useState<string[]>([]);
+  useEffect(() => {
+    setRecentSfx(getRecent('sfx'));
+    setRecentMat(getRecent('mat'));
+    setRecentFx(getRecent('fx'));
+  }, []);
 
   useEffect(() => {
     let on = true;
@@ -188,7 +201,16 @@ export default function Editor() {
   };
 
   /** 화면을 그 컷 위치로 부드럽게 스크롤한다 */
+  /** 프로그램이 화면을 굴리는 동안(부드러운 이동이 멈출 때까지)은 보고 있는 컷을 자동으로 고르지 않는다 */
+  const autoHold = useRef(false);
+  const autoHoldTimer = useRef(0);
+  const holdAuto = (ms: number) => {
+    autoHold.current = true;
+    window.clearTimeout(autoHoldTimer.current);
+    autoHoldTimer.current = window.setTimeout(() => (autoHold.current = false), ms);
+  };
   const scrollToCut = useCallback((id: string) => {
+    holdAuto(500);
     window.setTimeout(() => {
       const el = document.querySelector('.stageScroll') as HTMLElement | null;
       const it = layoutCuts(projectRef.current).items.find((i) => i.cut.id === id);
@@ -281,6 +303,7 @@ export default function Editor() {
     const eff = createEffect(type);
     if (mask) eff.mask = { ops: mask.ops, feather: mask.feather, invert: mask.invert };
     addLayersToCut(cut, [eff], mask);
+    setRecentFx(pushRecent('fx', 'e:' + type));
   };
 
   const applyPreset = (preset: Preset) => {
@@ -288,6 +311,7 @@ export default function Editor() {
     if (!cut) return say('먼저 컷을 추가하세요');
     const mask = takeSelection(cut);
     addLayersToCut(cut, buildPreset(preset, mask ?? { ops: [], feather: 3 }), mask);
+    setRecentFx(pushRecent('fx', 'p:' + preset.id));
   };
 
   /** 선택 도구로 만든 영역 조각 추가 → 효과 레이어(같은 묶음 포함) 또는 임시 선택에 쌓인다 */
@@ -430,7 +454,51 @@ export default function Editor() {
     if (!cut || !src) return;
     const list = src.group ? cut.effects.filter((e) => e.group === src.group) : [src];
     setFxClip(cloneEffects(list));
+    fxClipSrc.current = cut.id;
     say(`효과 ${list.length}개를 복사했어요 · 붙여넣을 컷을 고르고 “붙여넣기”(Ctrl+V)를 누르세요`);
+  };
+
+  /** 복사한 효과를 모든 컷에(원본 컷 제외) 한 번에 붙여넣기 — 같은 연출을 여러 컷에 반복할 때 */
+  const pasteEffectsAll = () => {
+    const clip = fxClipRef.current;
+    if (!clip?.length) return say('복사한 효과가 없어요');
+    let n = 0;
+    commit((p) => ({
+      ...p,
+      cuts: p.cuts.map((c) => {
+        if (c.id === fxClipSrc.current) return c;
+        n++;
+        return { ...c, effects: [...c.effects, ...cloneEffects(clip)] };
+      }),
+    }));
+    setSelEffectId(null);
+    say(n ? `효과 ${clip.length}개를 컷 ${n}개에 붙여넣었어요 (Ctrl+Z 로 한 번에 되돌려요)` : '붙여넣을 다른 컷이 없어요');
+  };
+
+  /** 보고 있는 컷이 바뀌면(화면을 굴리면) 그 컷을 선택한다 */
+  const onViewCut = (id: string) => {
+    if (autoHold.current) {
+      holdAuto(220); // 아직 굴러가는 중 → 멈춘 뒤 0.2초까지 기다린다
+      return;
+    }
+    if (id === selCutRef.current) return;
+    // 영역을 고르는 중이면 그 컷을 유지(다른 컷으로 넘어가면 고른 영역이 사라지므로)
+    const pd = pendingRef.current;
+    if (pd && pd.mask.ops.length) return;
+    setSelCutId(id);
+    setSelEffectId(null);
+  };
+
+  /** 이전·다음 컷으로 이동(선택 + 화면 이동) */
+  const gotoCut = (to: number | 'first' | 'last', rel = false) => {
+    const cuts = projectRef.current.cuts;
+    if (!cuts.length) return;
+    const cur = Math.max(0, cuts.findIndex((c) => c.id === selCutRef.current));
+    const i = to === 'first' ? 0 : to === 'last' ? cuts.length - 1 : Math.min(cuts.length - 1, Math.max(0, rel ? cur + to : to));
+    const id = cuts[i].id;
+    setSelCutId(id);
+    setSelEffectId(null);
+    scrollToCut(id);
   };
 
   const pasteEffects = (cutId?: string) => {
@@ -622,6 +690,7 @@ export default function Editor() {
   const materialToCut = async (m: Material, fit: 'stamp' | 'tile' | 'cover') => {
     const cut = targetCut();
     if (!cut) return say('먼저 컷을 추가하세요');
+    setRecentMat(pushRecent('mat', m.id));
     await adoptMaterial(m);
     const sel = takeSelection(cut);
     const mask: MaskDef = sel ?? { ops: [{ kind: 'rect', mode: 'add', x: 0, y: 0, w: PAGE_WIDTH, h: cut.height }], feather: 0 };
@@ -651,8 +720,11 @@ export default function Editor() {
     const portableSrc = (await materialToPortable(m)).src; // 내장 소재도 파일 안에 그림이 들어가도록
     const { items, total } = layoutCuts(projectRef.current);
     const target = items.find((i) => i.cut.id === selCutRef.current) ?? items[0];
-    const w = Math.round(z === 'back' ? Math.min(PAGE_WIDTH, m.w) : Math.min(m.w, PAGE_WIDTH * 0.45));
-    const h = Math.round((w * m.h) / m.w);
+    // 화면 위에 놓을 때는 긴 쪽이 300px 쯤(너무 커서 컷을 다 가리지 않게). 배경으로 깔 때는 가로에 맞춘다
+    const k = z === 'back' ? Math.min(1, PAGE_WIDTH / m.w) : Math.min(1, 300 / Math.max(m.w, m.h));
+    const w = Math.max(20, Math.round(m.w * k));
+    const h = Math.max(20, Math.round(m.h * k));
+    setRecentMat(pushRecent('mat', m.id));
     const cx = at?.x ?? PAGE_WIDTH / 2;
     const cy = at?.y ?? (target ? target.top + target.cut.height / 2 : total / 2);
     addLayer('image', {
@@ -702,8 +774,11 @@ export default function Editor() {
     }
     commit((p) => ({ ...p, bubbles: [...p.bubbles, b] }));
     setSelBubbleId(b.id);
+    setSelLayerId(null);
     setTool('select');
     setTab('bubbles');
+    // 바로 대사를 칠 수 있게 화면에서 글자 고치기를 연다(기본 글자는 선택돼 있어서 그냥 치면 바뀐다)
+    setEditingId(b.id);
   };
 
   /** 글자 의성어를 선택한 컷 가운데쯤에 넣는다(연달아 넣으면 조금씩 비켜서) */
@@ -725,6 +800,7 @@ export default function Editor() {
     setSelLayerId(null);
     setTool('select');
     setTab('sfx');
+    setRecentSfx(pushRecent('sfx', text));
   };
 
   const moveBubbleZ = (id: string, dir: -1 | 1) =>
@@ -892,14 +968,46 @@ export default function Editor() {
    * 그 탭에 선택된 게 없으면 화면에서 선택된 말풍선 → 배경 레이어 → 컷 순서로 찾는다.
    */
   const focusKind = (): 'bubble' | 'layer' | 'effect' | 'cut' | null => {
-    if ((tab === 'bubbles' || tab === 'sfx') && selBubbleId) return 'bubble';
-    if (tab === 'bg' && selLayerId) return 'layer';
-    if (tab === 'effects' && selEffectId) return 'effect';
-    if (tab === 'cuts' && selCutId) return 'cut';
+    // 화면에서 고른 말풍선·의성어·소재가 먼저(어느 탭을 보고 있든 같다)
     if (selBubbleId) return 'bubble';
     if (selLayerId) return 'layer';
+    if (tab === 'effects' && selEffectId) return 'effect';
     if (selCutId) return 'cut';
     return null;
+  };
+
+  const moveLayerZ = (id: string, dir: -1 | 1) =>
+    commit((p) => {
+      const i = p.layers.findIndex((l) => l.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= p.layers.length) return p;
+      const arr = [...p.layers];
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+      return { ...p, layers: arr };
+    });
+
+  /** 화면 위 빠른 도구막대 · 오른쪽 클릭 · 단축키에서 쓰는 동작 */
+  const quick = (a: QuickAction) => {
+    const b = projectRef.current.bubbles.find((x) => x.id === selBubbleId);
+    const l = projectRef.current.layers.find((x) => x.id === selLayerId);
+    if (b) {
+      if (a === 'edit') setEditingId(b.id);
+      else if (a === 'dup') dupBubble(b.id);
+      else if (a === 'front') moveBubbleZ(b.id, 1);
+      else if (a === 'back') moveBubbleZ(b.id, -1);
+      else if (a === 'delete') deleteBubble(b.id);
+      else if (a === 'panel') setTab(bubbleTab(b.id));
+    } else if (l) {
+      if (a === 'dup') dupLayer(l.id);
+      else if (a === 'front') moveLayerZ(l.id, 1);
+      else if (a === 'back') moveLayerZ(l.id, -1);
+      else if (a === 'delete') deleteLayer(l.id);
+      else if (a === 'flip') changeLayer(l.id, { flip: !l.flip });
+      else if (a === 'zflip') {
+        changeLayer(l.id, { z: l.z === 'front' ? 'back' : 'front' });
+        say(l.z === 'front' ? '컷 뒤 배경으로 보냈어요' : '컷 위로 올렸어요');
+      } else if (a === 'panel') setTab('bg');
+    }
   };
 
   const nudge = (dx: number, dy: number): boolean => {
@@ -971,6 +1079,9 @@ export default function Editor() {
       } else if (code === 'KeyD') {
         e.preventDefault();
         duplicateSelection();
+      } else if (code === 'BracketRight' || code === 'BracketLeft') {
+        e.preventDefault();
+        quick(code === 'BracketRight' ? 'front' : 'back');
       } else if (code === 'KeyC') {
         if (focusKind() === 'effect' && selEffectId && !window.getSelection()?.toString()) {
           e.preventDefault();
@@ -990,6 +1101,10 @@ export default function Editor() {
     if (code === 'Escape') {
       setTool('select');
       setSelLayerId(null);
+      setSelBubbleId(null);
+    } else if ((code === 'Enter' || code === 'NumpadEnter' || code === 'F2') && selBubbleId) {
+      e.preventDefault();
+      setEditingId(selBubbleId);
     } else if (code === 'Delete' || code === 'Backspace') {
       const kind = focusKind();
       if (kind === 'bubble' && selBubbleId) {
@@ -1008,6 +1123,12 @@ export default function Editor() {
       const d = e.shiftKey ? 10 : 1;
       const moved = nudge(code === 'ArrowLeft' ? -d : code === 'ArrowRight' ? d : 0, code === 'ArrowUp' ? -d : code === 'ArrowDown' ? d : 0);
       if (moved) e.preventDefault();
+    } else if ((code === 'PageDown' || code === 'PageUp' || code === 'Home' || code === 'End') && hasCuts) {
+      if (anyInput) return;
+      e.preventDefault();
+      if (code === 'Home') gotoCut('first');
+      else if (code === 'End') gotoCut('last');
+      else gotoCut(code === 'PageDown' ? 1 : -1, true);
     } else if (e.key === '?' || (e.shiftKey && code === 'Slash')) {
       e.preventDefault();
       setHelpOpen(true);
@@ -1353,7 +1474,15 @@ export default function Editor() {
       <main className="center" ref={centerRef}>
         <div className="optbar">
           {tool === 'select' ? (
-            <span>{activeHint} · 말풍선은 오른쪽 “말풍선” 탭에서 추가해요</span>
+            <span className="keyHints">
+              <span><kbd>클릭</kbd> 선택</span>
+              <span><kbd>두 번 클릭</kbd> 글자 고치기</span>
+              <span><kbd>Delete</kbd> 지우기</span>
+              <span><kbd>Ctrl</kbd>+<kbd>D</kbd> 복제</span>
+              <span><kbd>방향키</kbd> 1px 이동</span>
+              <span><kbd>Space</kbd>+끌기 화면 이동</span>
+              <span><kbd>Alt</kbd>+끌기 맞춤 끄기</span>
+            </span>
           ) : (
             <>
               <div className="seg">
@@ -1391,6 +1520,15 @@ export default function Editor() {
           </div>
         )}
         {showOriginal && hasCuts && <div className="compareBadge">원본 보기 (효과 숨김)</div>}
+        {hasCuts && (
+          <div className="cutNav" data-testid="cut-nav">
+            <button title="이전 컷 (PageUp)" onClick={() => gotoCut(-1, true)}>▲</button>
+            <span>
+              컷 <b>{Math.max(0, project.cuts.findIndex((c) => c.id === tCut?.id))}</b> · 총 {project.cuts.length}컷
+            </span>
+            <button title="다음 컷 (PageDown)" onClick={() => gotoCut(1, true)}>▼</button>
+          </div>
+        )}
         {hasCuts ? (
           <Stage
             project={project}
@@ -1404,7 +1542,11 @@ export default function Editor() {
             selLayerId={selLayerId}
             showHandles={tab === 'effects'}
             showOriginal={showOriginal}
-            onEditBubble={(id) => { setSelBubbleId(id); setSelLayerId(null); setTab(bubbleTab(id)); setFocusTick((n) => n + 1); }}
+            onEditBubble={(id) => { setSelBubbleId(id); setSelLayerId(null); setEditingId(id); }}
+            editingBubbleId={editingId}
+            onEditEnd={() => setEditingId(null)}
+            onQuick={quick}
+            onViewCut={onViewCut}
             wand={wand}
             targetCutId={tCut?.id ?? null}
             activeMask={activeMask}
@@ -1471,6 +1613,9 @@ export default function Editor() {
               fxClip={fxClip ? { count: fxClip.length, names: fxClip.map((e) => e.name).join(', ').slice(0, 40) } : null}
               onCopy={copyEffect}
               onPaste={() => pasteEffects()}
+              onPasteAll={pasteEffectsAll}
+              cutCount={project.cuts.length}
+              recent={recentFx}
               onClearClip={() => setFxClip(null)}
               materials={allMaterials}
               onOpenMaterials={() => setTab('materials')}
@@ -1495,6 +1640,7 @@ export default function Editor() {
               onToCut={(m, fit) => void materialToCut(m, fit)}
               onToPage={(m) => void materialToPage(m)}
               onToBack={(m) => void materialToPage(m, undefined, 'back')}
+              recent={recentMat}
               onDelete={deleteMaterial}
             />
           )}
@@ -1511,6 +1657,7 @@ export default function Editor() {
               onZ={(dir) => selSfx && moveBubbleZ(selSfx.id, dir)}
               focusTick={focusTick}
               hasCut={hasCuts}
+              recent={recentSfx}
             />
           )}
           {tab === 'bubbles' && (
@@ -1535,16 +1682,7 @@ export default function Editor() {
               onReplaceImage={(id) => { replaceLayerId.current = id; layerFileRef.current?.click(); }}
               onChange={changeLayer}
               onDelete={deleteLayer}
-              onMove={(id, dir) =>
-                commit((p) => {
-                  const i = p.layers.findIndex((l) => l.id === id);
-                  const j = i + dir;
-                  if (j < 0 || j >= p.layers.length) return p;
-                  const arr = [...p.layers];
-                  [arr[i], arr[j]] = [arr[j], arr[i]];
-                  return { ...p, layers: arr };
-                })
-              }
+              onMove={moveLayerZ}
               onDuplicate={dupLayer}
               onPage={(patch, key) => commit((p) => ({ ...p, ...patch }), key)}
             />

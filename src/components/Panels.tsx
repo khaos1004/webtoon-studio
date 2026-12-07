@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Bubble, BubbleKind, Cut, EffectParams, EffectType, MaskDef, Material, PageLayer, PageLayerKind, Project } from '@/lib/types';
-import { EFFECT_GROUPS, EFFECT_META } from '@/lib/effectMeta';
+import { EFFECT_GROUPS, EFFECT_META, EFFECT_ORDER } from '@/lib/effectMeta';
 import { PRESETS, PRESET_CATEGORIES, type Preset } from '@/lib/presets';
 import { BLEND_LABELS, KIND_LABELS, PATTERN_LABELS, SHAPE_LABELS } from '@/lib/pagelayers';
 import { BUBBLE_KINDS, BUBBLE_LABELS, bubbleBounds, bubbleMarkup, defaultBubble } from '@/lib/bubble';
@@ -80,6 +80,11 @@ export interface EffectPanelProps {
   fxClip: { count: number; names: string } | null;
   onCopy: (effectId: string) => void;
   onPaste: () => void;
+  /** 복사한 효과를 다른 모든 컷에 붙여넣기 */
+  onPasteAll: () => void;
+  cutCount: number;
+  /** 최근에 쓴 효과·프리셋 ('e:타입' / 'p:프리셋id') */
+  recent: string[];
   onClearClip: () => void;
   /** 소재 선택 목록(라이브러리 + 이 프로젝트의 소재) */
   materials: Material[];
@@ -87,6 +92,22 @@ export interface EffectPanelProps {
   /** 영역 고르는 도구(패널에서 바로 고를 수 있게) */
   tool: string;
   onTool: (t: 'select' | 'wand' | 'lasso' | 'brush' | 'rect' | 'ellipse') => void;
+}
+
+/** 패널 상태 기억(저장이 막힌 환경에서는 그냥 기본값) */
+function readPref(k: string): string {
+  try {
+    return localStorage.getItem(k) ?? '';
+  } catch {
+    return '';
+  }
+}
+function writePref(k: string, v: string) {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* 무시 */
+  }
 }
 
 const REGION_TOOLS = [
@@ -98,10 +119,46 @@ const REGION_TOOLS = [
 ] as const;
 
 export function EffectPanel(p: EffectPanelProps) {
-  const [cat, setCat] = useState<(typeof PRESET_CATEGORIES)[number]>('움직임');
-  const [mode, setMode] = useState<'preset' | 'single'>('preset');
-  const [group, setGroup] = useState(EFFECT_GROUPS[0].title);
+  // 마지막에 보던 분류를 기억한다(성인 웹툰 작업이 기본이라 처음엔 로맨스·19)
+  const [cat, setCatRaw] = useState<(typeof PRESET_CATEGORIES)[number]>(PRESET_CATEGORIES[0]);
+  const [mode, setModeRaw] = useState<'preset' | 'single'>('preset');
+  const [group, setGroupRaw] = useState(EFFECT_GROUPS[0].title);
+  useEffect(() => {
+    // 서버 렌더와 어긋나지 않게 화면이 뜬 뒤에 기억한 값을 읽는다
+    const c = readPref('wls-fx-cat');
+    if ((PRESET_CATEGORIES as readonly string[]).includes(c)) setCatRaw(c as (typeof PRESET_CATEGORIES)[number]);
+    if (readPref('wls-fx-mode') === 'single') setModeRaw('single');
+    const g = readPref('wls-fx-group');
+    if (EFFECT_GROUPS.some((x) => x.title === g)) setGroupRaw(g);
+  }, []);
+  const setCat = (v: (typeof PRESET_CATEGORIES)[number]) => (setCatRaw(v), writePref('wls-fx-cat', v));
+  const setMode = (v: 'preset' | 'single') => (setModeRaw(v), writePref('wls-fx-mode', v));
+  const setGroup = (v: string) => (setGroupRaw(v), writePref('wls-fx-group', v));
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const found = q
+    ? {
+        presets: PRESETS.filter((x) => (x.label + ' ' + x.desc + ' ' + x.category).toLowerCase().includes(q)),
+        effects: EFFECT_ORDER.filter((t) => (EFFECT_META[t].label + ' ' + EFFECT_META[t].desc).toLowerCase().includes(q)),
+      }
+    : null;
+  const recent = p.recent
+    .map((r) => {
+      if (r.startsWith('p:')) {
+        const pr = PRESETS.find((x) => x.id === r.slice(2));
+        return pr ? { key: r, label: pr.label, run: () => p.onPreset(pr) } : null;
+      }
+      const t = r.slice(2) as EffectType;
+      return EFFECT_META[t] ? { key: r, label: EFFECT_META[t].label, run: () => p.onAdd(t) } : null;
+    })
+    .filter((x): x is { key: string; label: string; run: () => void } => !!x)
+    .slice(0, 8);
   const [growPx, setGrowPx] = useState(3);
+  const detailRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // 효과를 고르면(새로 넣거나 목록에서 누르면) 세부 조절이 보이게 내려 준다
+    if (p.selEffectId) window.setTimeout(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  }, [p.selEffectId]);
   const effects = p.cut ? [...p.cut.effects].reverse() : [];
   const sel = p.cut?.effects.find((e) => e.id === p.selEffectId) ?? null;
   const m = p.activeMask;
@@ -150,6 +207,54 @@ export function EffectPanel(p: EffectPanelProps) {
       </Section>
 
       <Section title="② 효과 고르기">
+        <input
+          className="text fxSearch"
+          type="search"
+          placeholder="효과 찾기 — 예: 홍조, 모자이크, 땀, 하트, 흔들"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setQuery('');
+          }}
+          data-testid="fx-search"
+        />
+        {!found && recent.length > 0 && (
+          <div className="recentRow" data-testid="fx-recent">
+            <span>최근</span>
+            {recent.map((r) => (
+              <button key={r.key} className="chip recent" disabled={!p.cut} onClick={r.run} title="최근에 쓴 효과 — 누르면 바로 넣어요">
+                {r.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {found ? (
+          <>
+            {found.presets.length + found.effects.length === 0 && <p className="hint">“{query}”에 맞는 효과가 없어요.</p>}
+            {found.presets.length > 0 && (
+              <div className="presetGrid">
+                {found.presets.map((x) => (
+                  <button key={x.id} className="presetCard" disabled={!p.cut} onClick={() => p.onPreset(x)} title={x.desc}>
+                    <b>{x.label}</b>
+                    <span>{x.desc}</span>
+                    <i>{x.layers.length}겹</i>
+                  </button>
+                ))}
+              </div>
+            )}
+            {found.effects.length > 0 && (
+              <div className="effList gapTop">
+                {found.effects.map((t) => (
+                  <button key={t} className="effItem" disabled={!p.cut} onClick={() => p.onAdd(t)}>
+                    <b>+ {EFFECT_META[t].label}</b>
+                    <span>{EFFECT_META[t].desc}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+        <>
         <div className="seg segWide">
           <button className={mode === 'preset' ? 'on' : ''} onClick={() => setMode('preset')}>원클릭 프리셋</button>
           <button className={mode === 'single' ? 'on' : ''} onClick={() => setMode('single')}>효과 하나씩</button>
@@ -188,6 +293,8 @@ export function EffectPanel(p: EffectPanelProps) {
             </div>
           </>
         )}
+        </>
+        )}
       </Section>
 
       <Section title={`③ 넣은 효과 (${effects.length}) · 위가 맨 나중에 적용`}>
@@ -195,6 +302,9 @@ export function EffectPanel(p: EffectPanelProps) {
           <div className="clipBar" role="status" data-testid="fx-clip">
             <span>복사한 효과 {p.fxClip.count}개 · {p.fxClip.names}</span>
             <button className="btn primary" disabled={!p.cut} onClick={p.onPaste} title="지금 선택한 컷에 붙여넣기 (Ctrl+V)">이 컷에 붙여넣기</button>
+            {p.cutCount > 1 && (
+              <button className="btn" onClick={p.onPasteAll} title="복사한 컷을 뺀 모든 컷에 붙여넣기">모든 컷에</button>
+            )}
             <button className="btn" onClick={p.onClearClip}>지우기</button>
           </div>
         )}
@@ -216,6 +326,7 @@ export function EffectPanel(p: EffectPanelProps) {
         ))}
       </Section>
 
+      <div ref={detailRef} />
       {sel && p.cut && (
         <Section title={`④ ${EFFECT_META[sel.type].label} 세부 조절`}>
           <p className="hint">{EFFECT_META[sel.type].desc}</p>
@@ -770,6 +881,8 @@ export interface MaterialPanelProps {
   onToPage: (m: Material) => void;
   onToBack: (m: Material) => void;
   onDelete: (id: string) => void;
+  /** 최근에 쓴 소재 id */
+  recent: string[];
 }
 
 
@@ -812,6 +925,7 @@ export function MaterialPanel(p: MaterialPanelProps) {
   const sel = p.materials.find((m) => m.id === p.selId) ?? null;
   const filtered = useMemo(() => (q.trim() ? p.materials.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase())) : p.materials), [p.materials, q]);
   const mine = filtered.filter((m) => !m.builtin);
+  const recentList = useMemo(() => p.recent.map((id) => p.materials.find((m) => m.id === id)).filter((m): m is Material => !!m).slice(0, 9), [p.recent, p.materials]);
   const fixed = filtered.filter((m) => m.builtin);
   return (
     <div>
@@ -869,6 +983,12 @@ export function MaterialPanel(p: MaterialPanelProps) {
         {p.materials.length === 0 && <p className="hint">아직 가져온 소재가 없어요.</p>}
         {mine.length > 0 && <h4 className="matHead">내가 가져온 소재 ({mine.length})</h4>}
         <MatGrid list={mine} selId={p.selId} onSelect={p.onSelect} onPlace={p.onToPage} />
+        {!q.trim() && recentList.length > 0 && (
+          <>
+            <h4 className="matHead">★ 최근 사용 ({recentList.length})</h4>
+            <MatGrid list={recentList} selId={p.selId} onSelect={p.onSelect} onPlace={p.onToPage} />
+          </>
+        )}
         {fixed.length > 0 && <h4 className="matHead">내장 소재 ({fixed.length})</h4>}
         <MatGrid list={fixed} selId={p.selId} onSelect={p.onSelect} onPlace={p.onToPage} />
         {filtered.length === 0 && p.materials.length > 0 && <p className="hint">“{q}” 에 맞는 소재가 없어요.</p>}

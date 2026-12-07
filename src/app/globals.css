@@ -155,6 +155,15 @@ input[type='color'] { width: 44px; height: 26px; border: 1px solid var(--line); 
 /* ---- v1.4: 편의 기능 ---- */
 .saveState { color: var(--muted); font-size: 12px; margin-right: 4px; }
 .recoverBar { position: absolute; z-index: 15; left: 50%; top: 52px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 24px); background: #1c2a4a; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; box-shadow: 0 8px 28px #0008; }
+.cutNav { position: absolute; z-index: 14; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 4px; background: #11131acc; backdrop-filter: blur(6px); border: 1px solid var(--line); border-radius: 999px; padding: 3px; font-size: 12px; color: var(--text); box-shadow: 0 4px 18px #0007; }
+.cutNav span { padding: 0 8px; white-space: nowrap; }
+.cutNav b { color: var(--accent); font-size: 13px; }
+.cutNav button { width: 28px; height: 28px; border-radius: 999px; border: 0; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 11px; }
+.cutNav button:hover { background: var(--accent); color: #fff; }
+.fxSearch { width: 100%; margin-bottom: 8px; }
+.recentRow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.recentRow > span { font-size: 11px; color: var(--muted); margin-right: 2px; }
+.chip.recent { border-style: dashed; }
 .compareBadge { position: absolute; z-index: 14; left: 50%; top: 52px; transform: translateX(-50%); background: var(--accent); color: #fff; padding: 5px 14px; border-radius: 999px; pointer-events: none; font-size: 12px; }
 .dropOverlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; text-align: center; padding: 24px; background: #0b1d4acc; color: #fff; font-size: 18px; border: 3px dashed var(--accent); pointer-events: none; }
 .modalBack { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #000a; padding: 12px; }
@@ -288,3 +297,14 @@ button.zoom:hover { color: var(--text); }
 .dragHint.no { background: #3a3f4c; color: var(--muted); }
 .app.dropping .strip { outline: 3px dashed var(--accent); outline-offset: 4px; }
 .kindBtn, .wordBtn { cursor: grab; }
+
+/* ------------------------------ v1.8: 화면에서 바로 편집 ------------------------------ */
+.qbAnchor { position: absolute; width: 0; height: 0; transform-origin: 0 0; z-index: 30; pointer-events: none; }
+.quickBar { position: absolute; left: 0; bottom: 10px; transform: translateX(-50%); display: flex; gap: 2px; padding: 4px; background: #1d2027; border: 1px solid #3a4152; border-radius: 10px; box-shadow: 0 8px 22px rgba(0, 0, 0, .45); pointer-events: all; white-space: nowrap; }
+.quickBar.below { bottom: auto; top: 10px; }
+.qbBtn { min-width: 32px; height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: #e8eaf0; font-size: 14px; cursor: pointer; }
+.qbBtn:hover { background: #2f3646; }
+.qbBtn.danger:hover { background: #4a2430; }
+.inlineEdit { position: absolute; z-index: 40; box-sizing: border-box; padding: 6px 8px; resize: none; overflow: hidden; text-align: center; line-height: 1.3; color: #111; background: rgba(255, 255, 255, .96); border: 2px solid var(--accent); border-radius: 10px; box-shadow: 0 0 0 4px rgba(91, 140, 255, .25); outline: none; }
+.keyHints { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+kbd { display: inline-block; min-width: 18px; padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--panel2); color: var(--text); font: 11px/1.4 inherit; text-align: center; }

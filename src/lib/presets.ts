@@ -16,7 +16,7 @@ export interface Preset {
   id: string;
   label: string;
   desc: string;
-  category: '움직임' | '충격' | '분위기' | '만화 톤';
+  category: '움직임' | '충격' | '분위기' | '만화 톤' | '로맨스·19' | '검열';
   layers: PresetLayer[];
 }
 
@@ -46,11 +46,10 @@ export const PRESETS: Preset[] = [
   {
     id: 'tremble',
     label: '부들부들 떨림',
-    desc: '무섭거나 추울 때 떠는 몸. 무작위 진동 + 약한 색수차',
+    desc: '무섭거나 화나거나 추울 때 떠는 몸. 윤곽 둘레 "))" 떨림 표시 + 잔잔한 진동 (머리·어깨 둘레를 선택)',
     category: '움직임',
     layers: [
-      { type: 'shake', name: '진동', params: { style: 'random', distance: 9, count: 4, rotation: 1.2, strength: 0.6, soft: 0.8 } },
-      { type: 'chroma', name: '색 어긋남', params: { distance: 3, angle: 0, strength: 0.8 } },
+      { type: 'tremble', name: '떨림 표시', params: { count: 7, lineCount: 2, lineLength: 22, spread: 8, amount: 0.4 } },
     ],
   },
   {
@@ -191,9 +190,116 @@ export const PRESETS: Preset[] = [
       { type: 'shade', name: '가장자리 음영', params: { angle: 90, amount: 0.6, color: '#3a2a20', strength: 0.4 } },
     ],
   },
+  {
+    id: 'blush-cheek',
+    label: '얼굴 붉힘',
+    desc: '볼이 발그레 + 사선 빗금(///). 볼 두 곳을 타원으로 고르세요',
+    category: '로맨스·19',
+    layers: [{ type: 'blush', name: '홍조' }],
+  },
+  {
+    id: 'shy',
+    label: '부끄러움',
+    desc: '홍조 + 땀 기호 + 잔잔한 떨림. 얼굴 둘레를 고르세요',
+    category: '로맨스·19',
+    layers: [
+      { type: 'blush', name: '홍조', params: { strength: 0.6, lineCount: 5 } },
+      { type: 'drops', name: '땀 기호', params: { dropStyle: 'symbol', count: 1, dot: 13 } },
+      { type: 'tremble', name: '떨림', params: { count: 4, amount: 0.15, lineLength: 16 } },
+    ],
+  },
+  {
+    id: 'flutter',
+    label: '설렘',
+    desc: '뽀샤시 + 빛망울 + 하트. 장면 전체(컷 전체)에 쓰기 좋아요',
+    category: '로맨스·19',
+    layers: [
+      { type: 'softfocus', name: '뽀샤시', params: { amount: 0.45, tint: 0.3 } },
+      { type: 'bokeh', name: '빛망울', params: { count: 18, strength: 0.6 } },
+      { type: 'hearts', name: '하트', params: { count: 5, dot: 18 } },
+    ],
+  },
+  {
+    id: 'hot-sweat',
+    label: '땀범벅·열기',
+    desc: '피부 위 물방울 + 젖은 윤기 + 피어오르는 김. 몸(피부)을 고르세요',
+    category: '로맨스·19',
+    layers: [
+      { type: 'gloss', name: '젖은 윤기', params: { amount: 0.7 } },
+      { type: 'drops', name: '물방울', params: { dropStyle: 'wet', count: 14, dot: 7 } },
+      { type: 'steam', name: '열기', params: { count: 6, strength: 0.45, lineLength: 160 } },
+      { type: 'blush', name: '달아오름', params: { strength: 0.35, lineCount: 0, amount: 1 } },
+    ],
+  },
+  {
+    id: 'heavy-breath',
+    label: '거친 숨',
+    desc: '입에서 새어 나오는 입김 + 떨림 + 홍조. 입 주변을 고르세요',
+    category: '로맨스·19',
+    layers: [
+      { type: 'steam', name: '입김', params: { count: 3, angle: -60, lineLength: 90, lineWidth: 7, strength: 0.7 } },
+      { type: 'tremble', name: '떨림', params: { count: 3, amount: 0.25 } },
+    ],
+  },
+  {
+    id: 'dreamy',
+    label: '몽환 로맨스',
+    desc: '뽀샤시 + 분홍 가장자리 + 빛망울. 회상·꿈·고백 장면',
+    category: '로맨스·19',
+    layers: [
+      { type: 'softfocus', name: '뽀샤시', params: { amount: 0.6, tint: 0.35 } },
+      { type: 'vignette', name: '분홍 가장자리', params: { color: '#ffc2d6', amount: 0.5, strength: 0.75 } },
+      { type: 'bokeh', name: '빛망울', params: { count: 26, strength: 0.55 } },
+    ],
+  },
+  {
+    id: 'secret-dark',
+    label: '은밀한 어둠',
+    desc: '가장자리를 짙게 + 윤기. 밤·침실·긴장된 장면',
+    category: '로맨스·19',
+    layers: [
+      { type: 'vignette', name: '어두운 가장자리', params: { color: '#1a0a14', amount: 0.65, strength: 0.85 } },
+      { type: 'gloss', name: '윤기', params: { amount: 0.45, strength: 0.6 } },
+    ],
+  },
+  {
+    id: 'tears',
+    label: '눈물 글썽',
+    desc: '흘러내리는 눈물 줄기. 눈 바로 아래를 작게 고르세요',
+    category: '로맨스·19',
+    layers: [{ type: 'drops', name: '눈물', params: { dropStyle: 'tear', count: 1, dot: 7, lineLength: 70 } }],
+  },
+  {
+    id: 'censor-mosaic',
+    label: '모자이크',
+    desc: '가릴 곳을 고르면 모자이크로 확실하게 덮어요',
+    category: '검열',
+    layers: [{ type: 'censor', name: '모자이크', params: { censor: 'mosaic', dot: 14 }, feather: 2 }],
+  },
+  {
+    id: 'censor-light',
+    label: '빛 처리',
+    desc: '하얀 빛으로 덮고 주변이 은은하게 번져요',
+    category: '검열',
+    layers: [{ type: 'censor', name: '빛 처리', params: { censor: 'light', color: '#ffffff', blur: 28 }, feather: 6 }],
+  },
+  {
+    id: 'censor-blur',
+    label: '강한 흐림',
+    desc: '알아볼 수 없게 강하게 흐려요',
+    category: '검열',
+    layers: [{ type: 'censor', name: '흐림 검열', params: { censor: 'blur', blur: 30 }, feather: 3 }],
+  },
+  {
+    id: 'censor-bar',
+    label: '검은 띠',
+    desc: '단색 띠로 덮어요 (색은 세부 조절에서 변경)',
+    category: '검열',
+    layers: [{ type: 'censor', name: '띠', params: { censor: 'bar', color: '#111111' }, feather: 0 }],
+  },
 ];
 
-export const PRESET_CATEGORIES = ['움직임', '충격', '분위기', '만화 톤'] as const;
+export const PRESET_CATEGORIES = ['로맨스·19', '검열', '움직임', '충격', '분위기', '만화 톤'] as const;
 
 /** 프리셋/효과를 선택 영역(mask)과 함께 레이어로 만든다. 같은 그룹이라 영역 편집이 함께 적용된다. */
 export function buildPreset(preset: Preset, mask: MaskDef): Effect[] {

@@ -59,12 +59,14 @@ export interface SfxPanelProps {
   onZ: (dir: -1 | 1) => void;
   focusTick: number;
   hasCut: boolean;
+  /** 최근에 넣은 의성어 */
+  recent: string[];
 }
 
 export function SfxPanel(p: SfxPanelProps) {
   const b = p.bubble;
   const [draft, setDraft] = useState('');
-  const [cat, setCat] = useState(SFX_CATEGORIES[0].id);
+  const [cat, setCat] = useState(p.recent.length ? 'recent' : SFX_CATEGORIES[0].id);
   const [q, setQ] = useState('');
   const textRef = useRef<HTMLTextAreaElement>(null);
   const st: SfxStyle | null = b ? sfxStyleOf(b) : null;
@@ -82,7 +84,11 @@ export function SfxPanel(p: SfxPanelProps) {
 
   const setSt = (patch: Partial<SfxStyle>, co = true) => b && p.onChange({ sfx: { ...sfxStyleOf(b), ...patch } }, co);
   const category = SFX_CATEGORIES.find((c) => c.id === cat) ?? SFX_CATEGORIES[0];
-  const words = q.trim() ? ALL_SFX_WORDS.filter((w) => w.word.includes(q.trim())) : category.words.map((w) => ({ word: w, cat: category }));
+  const words = q.trim()
+    ? ALL_SFX_WORDS.filter((w) => w.word.includes(q.trim()))
+    : cat === 'recent'
+      ? p.recent.map((w) => ({ word: w, cat: category }))
+      : category.words.map((w) => ({ word: w, cat: category }));
   const add = (text: string, styleId?: string) => {
     if (!text.trim()) return;
     p.onAdd(text.trim(), styleId ?? p.styleId);
@@ -110,6 +116,9 @@ export function SfxPanel(p: SfxPanelProps) {
         <input type="search" className="matSearch" placeholder={`의성어 찾기 (${ALL_SFX_WORDS.length}개)`} value={q} onChange={(e) => setQ(e.target.value)} />
         {!q.trim() && (
           <div className="chips">
+            {p.recent.length > 0 && (
+              <button className={`chip ${cat === 'recent' ? 'on' : ''}`} onClick={() => setCat('recent')}>★ 최근</button>
+            )}
             {SFX_CATEGORIES.map((c) => (
               <button key={c.id} className={`chip ${cat === c.id ? 'on' : ''}`} onClick={() => { setCat(c.id); if (!b) p.onStyle(c.style); }} title="분류를 바꾸면 어울리는 스타일로 바뀌어요">{c.label}</button>
             ))}

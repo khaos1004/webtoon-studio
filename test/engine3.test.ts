@@ -111,6 +111,12 @@ async function main() {
   check('휘두르기 궤적: 선택 주변에 곡선이 그려진다', diffCount(base, sw, 330, 40, W, H) > 1500, `${diffCount(base, sw, 330, 40, W, H)}px`);
   check('휘두르기 궤적: 먼 곳은 그대로', diffCount(base, sw, 0, 0, 200, H) === 0);
 
+  /* ---- tremble (부들부들) ---- */
+  const tr = renderEffects(base, [withMask(createEffect('tremble'))]);
+  await save(tr, 'n-tremble.png');
+  check('부들부들: 윤곽 둘레에 떨림 표시가 그려진다', diffCount(base, tr, 330, 0, W, H) > 300, `${diffCount(base, tr, 330, 0, W, H)}px`);
+  check('부들부들: 먼 곳은 그대로', diffCount(base, tr, 0, 0, 200, H) === 0);
+
   /* ---- ZIP ---- */
   const png = Buffer.from('89504e470d0a1a0a', 'hex');
   const zip = zipBytes([
