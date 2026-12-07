@@ -50,7 +50,7 @@ export const BASE_PARAMS: EffectParams = {
   density: 0.5,
   censor: 'mosaic',
   dropStyle: 'symbol',
-  trembleMark: 'brace',
+  trembleMark: 'wave',
 };
 
 export type Control =
@@ -336,10 +336,10 @@ export const EFFECT_META: Record<EffectType, EffectMeta> = {
   },
   tremble: {
     label: '부들부들 떨림',
-    desc: '윤곽 바깥에 중괄호 모양 }} {{ 떨림 표시를 그리고 몸도 살짝 떨게 해서 부들부들 떠는 느낌을 만든다 (머리·어깨 둘레를 고르세요)',
-    defaults: { trembleMark: 'brace', count: 6, lineCount: 2, lineLength: 26, lineWidth: 2.2, spread: 8, color: '#3a2228', strength: 0.9, amount: 0.35, avoidObject: true, seed: 3 },
+    desc: '윤곽 옆에 구불구불한 떨림선(≀≀)을 그리고 몸도 살짝 떨게 해서 부들부들 떠는 느낌을 만든다 (머리·몸 둘레를 고르세요)',
+    defaults: { trembleMark: 'wave', count: 4, lineCount: 2, lineLength: 42, lineWidth: 2.4, spread: 10, color: '#3a2228', strength: 0.9, amount: 0.35, avoidObject: true, seed: 3 },
     controls: [
-      { t: 'select', key: 'trembleMark', label: '표시 모양', options: [['brace', '중괄호 }}{{'], ['wave', '물결 ~~'], ['arc', '괄호 ))((']] },
+      { t: 'select', key: 'trembleMark', label: '표시 모양', options: [['wave', '구불구불 떨림선 ≀≀'], ['brace', '중괄호 }}{{'], ['arc', '괄호 ))((']] },
       { t: 'range', key: 'count', label: '표시 개수', min: 1, max: 20, step: 1 },
       { t: 'range', key: 'lineCount', label: '겹 수', min: 1, max: 4, step: 1 },
       { t: 'range', key: 'lineLength', label: '곡선 길이(px)', min: 6, max: 80, step: 1 },
