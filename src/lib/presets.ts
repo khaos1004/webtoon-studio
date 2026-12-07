@@ -46,7 +46,7 @@ export const PRESETS: Preset[] = [
   {
     id: 'tremble',
     label: '부들부들 떨림',
-    desc: '무섭거나 화나거나 추울 때 떠는 몸. 윤곽 둘레 "))" 떨림 표시 + 잔잔한 진동 (머리·어깨 둘레를 선택)',
+    desc: '무섭거나 화나거나 추울 때 떠는 몸. 윤곽 둘레 }} {{ 떨림 표시 + 잔잔한 진동 (머리·어깨 둘레를 선택)',
     category: '움직임',
     layers: [
       { type: 'tremble', name: '떨림 표시', params: { count: 7, lineCount: 2, lineLength: 22, spread: 8, amount: 0.4 } },

@@ -127,6 +127,8 @@ export interface EffectParams {
   censor: 'mosaic' | 'blur' | 'bar' | 'light';
   /** 물방울 모양: 만화 땀 기호 · 피부 위 물방울 · 눈물 줄기 */
   dropStyle: 'symbol' | 'wet' | 'tear';
+  /** 부들부들 표시 모양: 중괄호 }{ · 물결 ~ · 괄호 )( */
+  trembleMark: 'brace' | 'wave' | 'arc';
 }
 
 export interface Effect {

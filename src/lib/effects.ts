@@ -1193,7 +1193,7 @@ function sparkle(src: RGBA, mask: Float32Array, b: Bounds, p: EffectParams): RGB
 }
 
 /* ------------------------------------------------------------------ */
-/* 떨림 표시(부들부들): 윤곽 바깥에 짧은 곡선 "))" 묶음을 그리고,       */
+/* 떨림 표시(부들부들): 윤곽 바깥에 중괄호 }} {{ 같은 짧은 곡선 묶음을 그리고,       */
 /* 물체 자체도 살짝 진동시킨다                                          */
 /* ------------------------------------------------------------------ */
 
@@ -1236,36 +1236,51 @@ function tremble(src: RGBA, mask: Float32Array, b: Bounds, p: EffectParams): RGB
     }
     const groups = Math.max(1, Math.round(p.lineCount));
     const wd = Math.max(0.8, p.lineWidth);
-    for (const [x, y, nx, ny] of chosen) {
+    const shape = p.trembleMark ?? 'brace';
+    /** 표시 모양: s ∈ [-1, 1] (곡선을 따라), 바깥 방향으로 얼마나 나가는지(곡선 길이 대비) */
+    const profile = (s: number) => {
+      const a = Math.abs(s);
+      if (shape === 'arc') return 0.22 * (1 - s * s); // ) (
+      if (shape === 'wave') return 0.16 * Math.sin(Math.PI * 1.5 * s); // ~ 물결(S자)
+      // } { 중괄호: 양 끝은 안쪽으로 굽고 가운데는 바깥으로 뾰족
+      return 0.1 * Math.exp(-((a / 0.13) ** 2)) - 0.09 * a ** 2.5 + 0.02;
+    };
+    /** 굵기: 양 끝은 가늘게, 중괄호는 뾰족한 가운데도 조금 가늘게 */
+    const thick = (s: number) => {
+      const a = Math.abs(s);
+      const ends = Math.sin(Math.PI * (1 - a) * 0.5) ** 0.8;
+      return shape === 'brace' ? 0.2 + 0.8 * ends * (0.7 + 0.3 * Math.min(1, a * 3)) : 0.25 + 0.75 * ends;
+    };
+    for (const [x, y, nx0, ny0] of chosen) {
+      // 손으로 그린 듯 조금씩 기울인다
+      const tilt = (rand() - 0.5) * 0.45;
+      const nx = nx0 * Math.cos(tilt) - ny0 * Math.sin(tilt);
+      const ny = nx0 * Math.sin(tilt) + ny0 * Math.cos(tilt);
       const tx = -ny;
       const ty = nx;
-      const len0 = L * (0.75 + 0.5 * rand());
+      const len0 = L * (0.8 + 0.45 * rand());
       const side = rand() < 0.5 ? -1 : 1;
       const slide = (rand() - 0.5) * L * 0.4;
       for (let g = 0; g < groups; g++) {
-        const off = p.spread + g * (wd * 2.2 + L * 0.28);
-        const len = len0 * (1 - g * 0.18);
-        const bow = len * 0.22; // 바깥으로 휜 정도
-        const cxp = x + nx * off + tx * (slide + side * g * L * 0.08);
-        const cyp = y + ny * off + ty * (slide + side * g * L * 0.08);
-        const seg = 10;
+        const len = len0 * (1 - g * 0.12);
+        const off = p.spread + g * (wd * 2 + len * 0.3);
+        const cxp = x + nx * off + tx * (slide + side * g * L * 0.06);
+        const cyp = y + ny * off + ty * (slide + side * g * L * 0.06);
+        const seg = 18;
         let px = 0;
         let py = 0;
+        let pw = 0;
         for (let k = 0; k <= seg; k++) {
-          const t = k / seg - 0.5; // -0.5..0.5
-          const along = t * len;
-          const out_ = bow * (1 - 4 * t * t);
+          const sp = (k / seg) * 2 - 1; // -1..1
+          const along = (sp * len) / 2;
+          const out_ = profile(sp) * len;
           const qx = cxp + tx * along + nx * out_;
           const qy = cyp + ty * along + ny * out_;
-          if (k > 0) {
-            const t0 = (k - 1) / seg;
-            const t1 = k / seg;
-            const w0 = wd * (0.25 + 0.75 * Math.sin(Math.PI * t0));
-            const w1 = wd * (0.25 + 0.75 * Math.sin(Math.PI * t1));
-            drawVarStroke(layer, W, H, px, py, qx, qy, w0, w1, 1, 1);
-          }
+          const w = Math.max(0.6, wd * thick(sp));
+          if (k > 0) drawVarStroke(layer, W, H, px, py, qx, qy, pw, w, 1, 1);
           px = qx;
           py = qy;
+          pw = w;
         }
       }
     }
